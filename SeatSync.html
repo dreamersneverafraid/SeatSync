@@ -121,6 +121,11 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
   #ssPrint .bl,#ssPrint .ss-rl,#ssPrint .ss-board{color:#000;background:#fff;border-color:#000}
   #ssPrint .tg{color:#000}
 }
+
+.ss-opt{display:flex;gap:10px;align-items:center;font-weight:650;margin:2px 0 4px;cursor:pointer}
+.ss-opt span{font-weight:400;color:var(--mute);font-size:13px}
+.ss-opt input{width:20px;height:20px;accent-color:#f3f3f1;cursor:pointer}
+.ss-note{font-size:12.5px;color:var(--mute);margin:0 0 12px;max-width:760px}
 </style>
 <nav class="modebar" id="modebar"><button id="tabRandom" type="button" aria-pressed="true">Daily Randomizer</button><button id="tabSync" type="button" aria-pressed="false">SeatSync</button></nav>
 <div class="wrap" id="modeRandom">
@@ -193,6 +198,9 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     <button class="btn" id="ssPrint1" type="button">Print this day</button>
     <input id="ssSearch" type="number" min="1" max="34" placeholder="Roll no. 1–34" aria-label="Search roll number">
   </div>
+
+  <label class="ss-opt"><input type="checkbox" id="ssSeatMode"> Every student sits in every seat <span>(34-day seat rotation — off by default)</span></label>
+  <div class="ss-note">Off: 33 days where every pair of students sits together exactly once. On: 34 days where each student sits in all 34 seats exactly once; partners can repeat in this mode, because both can't be guaranteed together.</div>
 
   <div class="panel ss-res" id="ssRes"></div>
 
@@ -435,8 +443,8 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
   var $=function(id){return document.getElementById(id)};
   var KEY="seatsync-v2",LET="ABCDEFGHIJKLMNOPQ";
   //PURE-START
-  var NS=34,NB=17,ND=33;
-  function defaults(){var d1=[],i;for(i=0;i<NB;i++)d1.push({label:LET.charAt(i)+"1",a:i+1,b:i+18});return {day1:d1,rows:[6,5,6],day:1,schedule:null}}
+  var NS=34,NB=17,ND=33,NDS=34;
+  function defaults(){var d1=[],i;for(i=0;i<NB;i++)d1.push({label:LET.charAt(i)+"1",a:i+1,b:i+18});return {day1:d1,rows:[6,5,6],day:1,mode:"pairs",schedule:null,sched2:null}}
   // Round-Robin circle method: first element fixed, the other 33 rotate one step per day.
   function generate(day1){
     var a=day1.map(function(x){return x.a}),b=day1.map(function(x){return x.b}).reverse();
@@ -472,14 +480,51 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     checks.push({ok:ok6,text:"Classroom always shows three rows ("+(Array.isArray(r)?r.join(" + "):"?")+" = "+(Array.isArray(r)?r[0]+r[1]+r[2]:"?")+" benches)"});
     return {ok:checks.every(function(c){return c.ok}),checks:checks};
   }
+  // Seat-rotation mode: 34 days, every student sits in every one of the 34 seats exactly once.
+  // Abstract labels (i,t), i in Z17, t in {0,1}. On day (e,h) seat (bench b, side A) holds (b+e, h) and side B holds (2b+e, 1-h).
+  function generateSeats(day1){
+    var days=[],n,e,h,b,bn;
+    function who(i,t){return t===0?day1[i].a:day1[(i*9)%17].b}
+    for(n=0;n<NDS;n++){
+      e=n%17;h=n>=17?1:0;bn=[];
+      for(b=0;b<NB;b++)bn.push({label:day1[b].label,pair:[who((b+e)%17,h),who((2*b+e)%17,1-h)]});
+      days.push({day:n+1,benches:bn});
+    }
+    return days;
+  }
+  function validateSeats(S){
+    var checks=[],sch=S.sched2||[],ok1=sch.length===NDS,ok2=true,ok3=true,seat={},dupSeat=false,i,j,d,flat,set,k;
+    sch.forEach(function(d){
+      if(d.benches.length!==NB)ok2=false;
+      flat=[];d.benches.forEach(function(b,bi){if(b.pair.length!==2)ok2=false;flat=flat.concat(b.pair);
+        [0,1].forEach(function(s){k=b.pair[s]+"|"+bi+"|"+s;if(seat[k])dupSeat=true;seat[k]=1})});
+      set={};flat.forEach(function(r){set[r]=1});
+      if(flat.length!==NS||Object.keys(set).length!==NS)ok3=false;
+      for(j=1;j<=NS;j++)if(!set[j])ok1=false;
+    });
+    var okSeat=!dupSeat&&Object.keys(seat).length===NS*NS;
+    var ok5=sch.length>0&&S.day1.length===NB&&sch[0].benches.every(function(b,i){return b.pair[0]===S.day1[i].a&&b.pair[1]===S.day1[i].b});
+    var r=S.rows,ok6=Array.isArray(r)&&r.length===3&&r.every(function(n){return n>=1&&n===Math.floor(n)})&&r[0]+r[1]+r[2]===NB;
+    checks.push({ok:ok1,text:"All 34 unique roll numbers are present on all 34 days"});
+    checks.push({ok:ok2,text:"Exactly 17 benches with 2 students each, every day"});
+    checks.push({ok:ok3,text:"No student appears twice on the same day"});
+    checks.push({ok:okSeat,text:"Every student sits in every one of the 34 seats exactly once ("+Object.keys(seat).length+" of 1156 student-seat combinations)"});
+    checks.push({ok:ok5,text:"Day 1 matches the original arrangement"});
+    checks.push({ok:ok6,text:"Classroom always shows three rows ("+(Array.isArray(r)?r.join(" + "):"?")+" = "+(Array.isArray(r)?r[0]+r[1]+r[2]:"?")+" benches)"});
+    return {ok:checks.every(function(c){return c.ok}),checks:checks};
+  }
   //PURE-END
 
   var S=null;
+  function SCH(){return S.mode==="seats"?S.sched2:S.schedule}
+  function ndays(){return S.mode==="seats"?NDS:ND}
+  function validateActive(s){return s.mode==="seats"?validateSeats(s):validate(s)}
+  function updSub(){$("ssSub").textContent="3 rows · "+NB+" benches · "+NS+" students"+(S.mode==="seats"?" · seat rotation":"")}
   function persist(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
   function load(){
-    try{var x=JSON.parse(localStorage.getItem(KEY)||"null");if(x&&x.day1&&x.schedule&&x.rows&&validate(x).ok){S=x}}catch(e){}
-    if(!S){S=defaults();S.schedule=generate(S.day1);persist()}
-    S.day=Math.max(1,Math.min(ND,S.day|0||1));
+    try{var x=JSON.parse(localStorage.getItem(KEY)||"null");if(x&&x.day1&&x.schedule&&x.rows&&validate(x).ok){if(!x.sched2)x.sched2=generateSeats(x.day1);if(x.mode!=="seats")x.mode="pairs";if(validateSeats(x).ok)S=x}}catch(e){}
+    if(!S){S=defaults();S.schedule=generate(S.day1);S.sched2=generateSeats(S.day1);persist()}
+    S.day=Math.max(1,Math.min(ndays(),S.day|0||1));
   }
   function laneName(r){return "Row "+(r+1)}
   function tag(i){return "A"+(i+1)+"–B"+(i+1)}
@@ -488,7 +533,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
 
   var search=null;
   function renderRoom(){
-    var day=S.schedule[S.day-1],box=$("ssRows"),idx=0,r,k,row,list,b,bn,sts,bi;
+    var day=SCH()[S.day-1],box=$("ssRows"),idx=0,r,k,row,list,b,bn,sts,bi;
     box.innerHTML="";
     for(r=0;r<3;r++){
       row=el("div","ss-row");row.appendChild(el("p","ss-rl",laneName(r)));
@@ -506,20 +551,20 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
       }
       row.appendChild(list);box.appendChild(row);
     }
-    $("ssTitle").textContent="SeatSync — Day "+S.day+" of "+ND;
-    $("ssSub").textContent="3 rows · "+NB+" benches · "+NS+" students";
+    $("ssTitle").textContent="SeatSync — Day "+S.day+" of "+ndays();
+    updSub();
   }
   function renderStats(){
-    $("ssDayStat").textContent=S.day+" / "+ND;
-    var p=Math.round(S.day/ND*100);$("ssPct").textContent=p+"%";$("ssBar").style.width=p+"%";
+    $("ssDayStat").textContent=S.day+" / "+ndays();
+    var p=Math.round(S.day/ndays()*100);$("ssPct").textContent=p+"%";$("ssBar").style.width=p+"%";
     $("ssSel").value=String(S.day);
   }
-  function partnerOn(di,r){var bs=S.schedule[di].benches,i;for(i=0;i<bs.length;i++){if(bs[i].pair[0]===r)return {p:bs[i].pair[1],b:bs[i],i:i};if(bs[i].pair[1]===r)return {p:bs[i].pair[0],b:bs[i],i:i}}return null}
+  function partnerOn(di,r){var bs=SCH()[di].benches,i;for(i=0;i<bs.length;i++){if(bs[i].pair[0]===r)return {p:bs[i].pair[1],b:bs[i],i:i};if(bs[i].pair[1]===r)return {p:bs[i].pair[0],b:bs[i],i:i}}return null}
   function renderSearch(){
     var box=$("ssRes");
     if(!search){box.className="panel ss-res";box.innerHTML="";return}
     var cur=partnerOn(S.day-1,search),prev=[],next=[],d,x;
-    for(d=0;d<ND;d++){x=partnerOn(d,search);if(d<S.day-1)prev.push([d+1,x.p]);else if(d>S.day-1)next.push([d+1,x.p])}
+    for(d=0;d<ndays();d++){x=partnerOn(d,search);if(d<S.day-1)prev.push([d+1,x.p]);else if(d>S.day-1)next.push([d+1,x.p])}
     box.className="panel ss-res on";box.innerHTML="";
     var h=el("div",null);
     h.appendChild(el("b",null,"Roll "+search));
@@ -540,7 +585,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     t.innerHTML="";
     var tr=document.createElement("tr"),th=el("th",null,"Day");tr.appendChild(th);
     S.day1.forEach(function(b,i){tr.appendChild(el("th",null,tag(i)))});t.appendChild(tr);
-    S.schedule.forEach(function(dy){
+    SCH().forEach(function(dy){
       var r=el("tr",dy.day===S.day?"cur":null),c=el("td",null,String(dy.day));
       c.addEventListener("click",function(){setDay(dy.day)});r.appendChild(c);
       dy.benches.forEach(function(b){r.appendChild(el("td",null,b.pair[0]+"–"+b.pair[1]))});
@@ -548,7 +593,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     });
   }
   function renderAll(){renderStats();renderRoom();renderSearch();if(!$("ssSchedWrap").hidden)renderSched()}
-  function setDay(n){S.day=Math.max(1,Math.min(ND,n));persist();renderAll()}
+  function setDay(n){S.day=Math.max(1,Math.min(ndays(),n));persist();renderAll()}
 
   // ---- admin ----
   function buildEdit(){
@@ -584,16 +629,16 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     var rr=[+$("ssR1").value,+$("ssR2").value,+$("ssR3").value];
     if(!(rr.every(function(n){return n>=1&&n===Math.floor(n)})&&rr[0]+rr[1]+rr[2]===NB))errs.push("Rows must be three numbers (each at least 1) totalling 17.");
     if(errs.length){msg(errs.slice(0,3).join(" "),true);return}
-    var cand={day1:nd,rows:rr,day:S.day,schedule:generate(nd)},v=validate(cand);
+    var cand={day1:nd,rows:rr,day:S.day,mode:S.mode,schedule:generate(nd),sched2:generateSeats(nd)},v=validateActive(cand),v2=validate(cand),v3=validateSeats(cand);
     showChecks(v);
-    if(!v.ok){msg("Validation failed — nothing was saved.",true);return}
-    S=cand;persist();buildEdit();renderAll();msg("Saved. Schedule regenerated and validated for all 33 days.",false);
+    if(!(v2.ok&&v3.ok)){msg("Validation failed — nothing was saved.",true);return}
+    S=cand;persist();buildEdit();renderAll();msg("Saved. Both schedules (33-day pairs and 34-day seat rotation) regenerated and validated.",false);
   }
-  function reset(){S=defaults();S.schedule=generate(S.day1);persist();buildEdit();showChecks(validate(S));renderAll();msg("Reset to the original Day 1 seating.",false)}
+  function reset(){S=defaults();S.schedule=generate(S.day1);S.sched2=generateSeats(S.day1);persist();$("ssSeatMode").checked=false;buildSel();buildEdit();showChecks(validateActive(S));renderAll();msg("Reset to the original Day 1 seating.",false)}
 
   // ---- export ----
   function exportObj(){
-    return {app:"SeatSync",generated:new Date().toISOString(),students:NS,benches:NB,days:ND,rows:S.rows,day1:S.day1,validation:validate(S),schedule:S.schedule};
+    return {app:"SeatSync",generated:new Date().toISOString(),students:NS,benches:NB,mode:S.mode==="seats"?"every-student-every-seat":"unique-partners",days:ndays(),rows:S.rows,day1:S.day1,validation:validateActive(S),schedule:SCH()};
   }
   async function saveFile(name,data,mime){
     try{
@@ -613,7 +658,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
   }
   function drawDay(doc,dy){
     var gap=8,lw=(269-2*gap)/3,bh=22,bg=3,idx=0,r,k,x,y,b,bi;
-    doc.setTextColor(0);doc.setFont("helvetica","bold");doc.setFontSize(18);doc.text("SeatSync - Day "+dy.day+" of "+ND,14,18);
+    doc.setTextColor(0);doc.setFont("helvetica","bold");doc.setFontSize(18);doc.text("SeatSync - Day "+dy.day+" of "+ndays(),14,18);
     doc.setFont("helvetica","normal");doc.setFontSize(10);doc.setTextColor(110);doc.text("34 students | 17 benches | 3 rows | A = left seat, B = right seat",14,25);
     doc.setDrawColor(0);doc.setLineWidth(.3);doc.rect(14,30,269,8);doc.setFontSize(8);doc.setTextColor(0);doc.text("BOARD / FRONT OF CLASS",148.5,35.2,{align:"center"});
     for(r=0;r<3;r++){
@@ -634,7 +679,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     expMsg("Preparing PDF…",false);
     try{
       var lib=await loadPdfLib(),doc=new lib.jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
-      var days=all?S.schedule:[S.schedule[S.day-1]];
+      var days=all?SCH():[SCH()[S.day-1]];
       days.forEach(function(d,i){if(i)doc.addPage();drawDay(doc,d)});
       await saveFile(all?"SeatSync-schedule.pdf":"SeatSync-day-"+S.day+".pdf",doc.output("blob"),"application/pdf");
       expMsg("PDF ready.",false);
@@ -643,9 +688,13 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
 
   // ---- wiring ----
   load();
-  var sel=$("ssSel"),i;
-  for(i=1;i<=ND;i++){var o=document.createElement("option");o.value=i;o.textContent="Day "+i;sel.appendChild(o)}
+  var sel=$("ssSel");
+  function buildSel(){sel.innerHTML="";for(var i=1;i<=ndays();i++){var o=document.createElement("option");o.value=i;o.textContent="Day "+i;sel.appendChild(o)}}
+  buildSel();$("ssSeatMode").checked=S.mode==="seats";
   sel.addEventListener("change",function(){setDay(+sel.value)});
+  $("ssSeatMode").addEventListener("change",function(){
+    S.mode=this.checked?"seats":"pairs";S.day=Math.max(1,Math.min(ndays(),S.day));persist();buildSel();showChecks(validateActive(S));renderAll();
+  });
   $("ssPrev").addEventListener("click",function(){setDay(S.day-1)});
   $("ssNext").addEventListener("click",function(){setDay(S.day+1)});
   $("ssFull").addEventListener("click",function(){var w=$("ssSchedWrap");w.hidden=!w.hidden;$("ssFull").textContent=w.hidden?"View full schedule":"Hide full schedule";if(!w.hidden)renderSched()});
@@ -671,7 +720,7 @@ body.sync{--bg:#0b0b0c;--card:#141416;--ink:#f3f3f1;--mute:#97979d;--line:#2a2a2
     if(e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
     if(e.key==="ArrowLeft")setDay(S.day-1);else if(e.key==="ArrowRight")setDay(S.day+1);
   });
-  buildEdit();showChecks(validate(S));renderAll();
+  buildEdit();showChecks(validateActive(S));renderAll();
 
   // ---- mode tabs ----
   function mode(){
